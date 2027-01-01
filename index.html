@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0e1b2a">
+<title>Zahlenfluss</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1b2a; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const N = 5, TARGET = 10, ROUND = 90;
+const COLORS = ['#4fc3f7', '#4db6ac', '#aed581', '#ffd54f', '#ff8a65'];
+let W, H, cell, ox, oy;
+function resize() {
+  const d = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  cell = Math.min(W * 0.92, H * 0.62) / N;
+  ox = (W - cell * N) / 2; oy = (H - cell * N) / 2 + H * 0.06;
+}
+addEventListener('resize', resize); resize();
+
+let grid, path, score, timeLeft, state = 'start', flash = 0;
+let best = +(localStorage.getItem('zahlenfluss-best') || 0);
+const rnd = () => 1 + Math.floor(Math.random() * 5);   // Werte 1–5
+function start() {
+  grid = Array.from({ length: N }, () => Array.from({ length: N }, () => ({ v: rnd(), drop: 0 })));
+  path = []; score = 0; timeLeft = ROUND; state = 'play';
+}
+const sum = () => path.reduce((s, [r, c]) => s + grid[r][c].v, 0);
+function cellAt(e) {
+  const x = (e.clientX - ox) / cell, y = (e.clientY - oy) / cell;
+  const c = Math.floor(x), r = Math.floor(y);
+  if (r < 0 || c < 0 || r >= N || c >= N) return null;
+  // nur die Feldmitte zählt, damit diagonale Züge sauber gelingen
+  if (Math.hypot(x - c - 0.5, y - r - 0.5) > 0.42) return null;
+  return [r, c];
+}
+function extend(e) {
+  const p = cellAt(e); if (!p) return;
+  const [r, c] = p, n = path.length;
+  if (n === 0) { path.push(p); return; }
+  const [lr, lc] = path[n - 1];
+  if (lr === r && lc === c) return;
+  if (n > 1 && path[n - 2][0] === r && path[n - 2][1] === c) { path.pop(); return; }  // zurückziehen
+  if (path.some(([a, b]) => a === r && b === c)) return;
+  if (Math.abs(lr - r) > 1 || Math.abs(lc - c) > 1) return;
+  if (sum() + grid[r][c].v > TARGET) return;
+  path.push(p);
+}
+function release() {
+  if (path.length >= 2 && sum() === TARGET) {
+    score += path.length * path.length;
+    timeLeft = Math.min(ROUND, timeLeft + path.length - 1);
+    flash = 0.25;
+    if (navigator.vibrate) navigator.vibrate(20);
+    for (const [r, c] of path) grid[r][c] = null;
+    for (let c = 0; c < N; c++) {                       // Spalten nachrutschen lassen
+      const col = [];
+      for (let r = N - 1; r >= 0; r--) if (grid[r][c]) col.push({ t: grid[r][c], from: r });
+      for (let r = N - 1, i = 0; r >= 0; r--, i++) {
+        if (i < col.length) { grid[r][c] = col[i].t; grid[r][c].drop += r - col[i].from; }
+        else grid[r][c] = { v: rnd(), drop: N - col.length };
+      }
+    }
+  }
+  path = [];
+}
+let down = false;
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (state !== 'play') { start(); return; }
+  down = true; extend(e);
+});
+cv.addEventListener('pointermove', e => { if (down && state === 'play') extend(e); });
+addEventListener('pointerup', () => { if (down) { down = false; if (state === 'play') release(); } });
+addEventListener('pointercancel', () => { down = false; path = []; });
+
+function rr(x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (state === 'play') {
+    timeLeft -= dt; flash = Math.max(0, flash - dt);
+    if (timeLeft <= 0) {
+      timeLeft = 0; state = 'over'; path = []; down = false;
+      if (score > best) { best = score; localStorage.setItem('zahlenfluss-best', best); }
+    }
+  }
+  g.fillStyle = flash > 0 ? '#16304a' : '#0e1b2a'; g.fillRect(0, 0, W, H);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#e3f2fd';
+  if (state === 'start') {
+    g.font = `bold ${W * 0.11}px sans-serif`; g.fillText('Zahlenfluss', W / 2, H * 0.38);
+    g.font = `${W * 0.045}px sans-serif`;
+    g.fillText('Ziehe über benachbarte Zahlen,', W / 2, H * 0.5);
+    g.fillText('bis ihre Summe genau 10 ergibt.', W / 2, H * 0.55);
+    g.fillText('Tippen zum Starten', W / 2, H * 0.66);
+  } else {
+    const pad = cell * 0.06;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const t = grid[r][c];
+      t.drop = Math.max(0, t.drop - dt * 9);
+      const x = ox + c * cell + pad, y = oy + (r - t.drop) * cell + pad, s = cell - 2 * pad;
+      const sel = path.some(([a, b]) => a === r && b === c);
+      g.fillStyle = COLORS[t.v - 1]; g.globalAlpha = sel ? 1 : 0.8;
+      rr(x, y, s, s, s * 0.2); g.fill(); g.globalAlpha = 1;
+      if (sel) { g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke(); }
+      g.fillStyle = '#0e1b2a'; g.font = `bold ${cell * 0.45}px sans-serif`;
+      g.fillText(t.v, x + s / 2, y + s / 2 + 2);
+    }
+    if (path.length > 1) {
+      g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = cell * 0.1; g.lineCap = g.lineJoin = 'round';
+      g.beginPath();
+      path.forEach(([r, c], i) => {
+        const x = ox + (c + 0.5) * cell, y = oy + (r + 0.5) * cell;
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      });
+      g.stroke();
+    }
+    g.fillStyle = '#e3f2fd';
+    g.font = `bold ${W * 0.09}px sans-serif`; g.fillText(score, W / 2, oy - cell * 1.25);
+    g.font = `${W * 0.05}px sans-serif`;
+    g.fillText(path.length ? `${sum()} / ${TARGET}` : 'Summe 10', W / 2, oy - cell * 0.45);
+    const bw = cell * N, by = oy + cell * N + cell * 0.3;       // Zeitbalken
+    g.fillStyle = '#1c3550'; rr(ox, by, bw, 12, 6); g.fill();
+    g.fillStyle = timeLeft < 15 ? '#ff8a65' : '#4fc3f7';
+    rr(ox, by, Math.max(12, bw * timeLeft / ROUND), 12, 6); g.fill();
+    if (state === 'over') {
+      g.fillStyle = 'rgba(14,27,42,.85)'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#e3f2fd';
+      g.font = `bold ${W * 0.09}px sans-serif`; g.fillText('Zeit um!', W / 2, H * 0.4);
+      g.font = `${W * 0.055}px sans-serif`;
+      g.fillText(`Punkte: ${score}   Rekord: ${best}`, W / 2, H * 0.5);
+      g.fillText('Tippen für neue Runde', W / 2, H * 0.6);
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
